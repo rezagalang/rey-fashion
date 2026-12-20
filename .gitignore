@@ -40,3 +40,4 @@ coverage/
 # Package manager
 .npm/
 .pnpm-store/
+.neon
