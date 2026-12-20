@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "prisma:validate": "prisma validate",
-    "prisma:generate": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "db:seed": "tsx src/seed.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
