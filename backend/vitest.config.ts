@@ -13,6 +13,12 @@ export default defineConfig({
       CORS_ORIGIN: "http://localhost:5173",
       LOG_LEVEL: "silent",
       TRUST_PROXY: "0",
+      JWT_ACCESS_SECRET: "test-access-secret-with-at-least-32-chars",
+      JWT_ISSUER: "test-issuer",
+      JWT_AUDIENCE: "test-audience",
+      COOKIE_SECURE: "false",
+      AUTH_RATE_LIMIT: "100",
+      AUTH_REFRESH_RATE_LIMIT: "100",
     },
   },
 });
