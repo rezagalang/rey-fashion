@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { Menu, Search, ShoppingBag, User, X } from "lucide-react";
 import { useCartCount } from "../../store/cart-store";
+import { useAuthStore } from "../../store/auth-store";
+import { logout, logoutAll } from "../../auth/actions";
 
 function Navbar() {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -10,11 +12,22 @@ function Navbar() {
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const cartCount = useCartCount();
+  const user = useAuthStore((state) => state.user);
 
   const closeAll = () => {
     setSearchOpen(false);
     setAccountOpen(false);
     setMenuOpen(false);
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    closeAll();
+  };
+
+  const handleLogoutAll = async () => {
+    await logoutAll();
+    closeAll();
   };
 
   const toggleSearch = () => {
@@ -148,13 +161,34 @@ function Navbar() {
             />
             <div className="account-popover">
               <span>ACCOUNT</span>
-              <strong>Welcome to REY.</strong>
-              <p>
-                Sign in and order tracking will be available here soon.
-              </p>
-              <Link to="/shop" className="text-link" onClick={closeAll}>
-                Continue shopping ↗
-              </Link>
+              {user ? (
+                <>
+                  <strong>{user.name}</strong>
+                  <p>{user.email}</p>
+                  <Link to="/checkout" className="text-link" onClick={closeAll}>
+                    ORDER TRACKING ↗
+                  </Link>
+                  <button type="button" className="text-link" onClick={handleLogout}>
+                    SIGN OUT
+                  </button>
+                  <button type="button" className="text-link" onClick={handleLogoutAll}>
+                    SIGN OUT ALL
+                  </button>
+                </>
+              ) : (
+                <>
+                  <strong>Welcome to REY.</strong>
+                  <p>
+                    Sign in and order tracking will be available here soon.
+                  </p>
+                  <Link to="/login" className="text-link" onClick={closeAll}>
+                    SIGN IN ↗
+                  </Link>
+                  <Link to="/register" className="text-link" onClick={closeAll}>
+                    CREATE ACCOUNT ↗
+                  </Link>
+                </>
+              )}
             </div>
           </>
         )}

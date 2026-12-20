@@ -1188,3 +1188,58 @@ footer { background: var(--ink); color: #fff; padding: 65px 7% 25px; }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- Auth pages ---------- */
+.auth-page {
+  max-width: 480px;
+  margin: 0 auto;
+  width: 100%;
+}
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.form-label {
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-top: 6px;
+}
+.form-input {
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 13px 14px;
+  font-size: 13px;
+  color: var(--ink);
+  border-radius: 0;
+}
+.form-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+.form-error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #a33a2b;
+}
+.auth-submit {
+  margin-top: 10px;
+}
+.auth-switch {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 18px;
+}
+.auth-switch a {
+  border-bottom: 1px solid var(--ink);
+  padding-bottom: 2px;
+}
+.auth-switch a:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
