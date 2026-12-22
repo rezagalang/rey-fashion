@@ -1,30 +1,106 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Minus, Plus, Trash2 } from "lucide-react";
-import type { CartLine, Product } from "../../types/product";
+import type { CartLine, CartProduct } from "../../types/product";
 import { colorHex } from "../../data/products";
 import { formatPrice } from "../../utils/format";
-import { useCartStore } from "../../store/cart-store";
+import {
+  isValidIdrPrice,
+  isValidQuantity,
+  isValidStock,
+  safeMultiply,
+} from "../../utils/price";
+import {
+  useCartStore,
+  type CartLineExtended,
+} from "../../store/cart-store";
 import { useToastStore } from "../../store/toast-store";
+import AmbiguousLineResolver from "./AmbiguousLineResolver";
 
 interface CartItemProps {
-  line: CartLine;
-  product: Product;
+  line: CartLine | CartLineExtended;
+  product: CartProduct;
+  onRetry?: () => void;
 }
 
-function CartItem({ line, product }: CartItemProps) {
+function CartItem({ line, product, onRetry }: CartItemProps) {
   const removeItem = useCartStore((state) => state.removeItem);
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const updateVariant = useCartStore((state) => state.updateVariant);
   const showToast = useToastStore((state) => state.show);
+  const [resolverOpen, setResolverOpen] = useState(false);
+
+  const selectedVariant = line.variantId
+    ? product.variants.find((variant) => variant.id === line.variantId)
+    : undefined;
+
+  // Only backend-resolved variant lines use backend stock as a quantity cap.
+  // Static fallback and legacy entries never invent availability from the
+  // static catalog.
+  let maxStock: number | null = null;
+  if (
+    product.source === "backend" &&
+    line.variantId &&
+    line.reconciliationStatus === "resolved"
+  ) {
+    maxStock =
+      selectedVariant && isValidStock(selectedVariant.stock)
+        ? selectedVariant.stock
+        : 0;
+  }
+
+  const canChangeVariant =
+    product.source === "backend" &&
+    product.variants.length > 0 &&
+    Boolean(line.variantId) &&
+    line.reconciliationStatus === "resolved";
+
+  const sizes = product.availableSizes.includes(line.size)
+    ? product.availableSizes
+    : [line.size, ...product.availableSizes].filter(Boolean);
+  const colors = product.availableColors.includes(line.color)
+    ? product.availableColors
+    : [line.color, ...product.availableColors].filter(Boolean);
 
   const handleVariantChange = (size: string, color: string) => {
-    const changed = updateVariant(line.id, size, color);
-    if (changed) {
-      showToast("Item details updated");
-    } else {
+    const target = product.variants.find(
+      (variant) => variant.size === size && variant.color === color,
+    );
+    if (!target) {
       showToast("That option is not available");
+      return;
+    }
+    const changed = updateVariant(line.id, target.id);
+    showToast(changed ? "Item details updated" : "That option is not available");
+  };
+
+  const handleQuantityChange = (quantity: number) => {
+    const changed = updateQuantity(line.id, quantity);
+    if (!changed) {
+      showToast("Could not update quantity");
     }
   };
+
+  const validQuantity = isValidQuantity(line.quantity);
+  const lineTotal =
+    isValidIdrPrice(product.price) && validQuantity
+      ? safeMultiply(product.price, line.quantity)
+      : 0;
+
+  const priceChanged =
+    product.source === "backend" &&
+    typeof line.unitPriceAtAdd === "number" &&
+    isValidIdrPrice(line.unitPriceAtAdd) &&
+    line.unitPriceAtAdd !== product.price;
+  const missingHistoricalPrice =
+    product.source === "backend" &&
+    line.unitPriceAtAdd === undefined &&
+    Boolean(line.variantId);
+
+  const increaseDisabled =
+    !validQuantity ||
+    line.reconciliationStatus === "ambiguous" ||
+    (maxStock !== null && line.quantity >= maxStock);
 
   return (
     <article className="cart-item">
@@ -41,7 +117,12 @@ function CartItem({ line, product }: CartItemProps) {
             <h3>
               <Link to={`/product/${product.slug}`}>{product.name}</Link>
             </h3>
-            <p className="cart-item-unit">{formatPrice(product.price)} each</p>
+            <p className="cart-item-unit">
+              {product.source === "static"
+                ? "Saved catalog price (unverified): "
+                : ""}
+              {formatPrice(product.price)} each
+            </p>
           </div>
           <button
             type="button"
@@ -58,9 +139,12 @@ function CartItem({ line, product }: CartItemProps) {
             <span>Size</span>
             <select
               value={line.size}
-              onChange={(event) => handleVariantChange(event.target.value, line.color)}
+              disabled={!canChangeVariant}
+              onChange={(event) =>
+                handleVariantChange(event.target.value, line.color)
+              }
             >
-              {product.availableSizes.map((size) => (
+              {sizes.map((size) => (
                 <option key={size} value={size}>
                   {size}
                 </option>
@@ -71,9 +155,12 @@ function CartItem({ line, product }: CartItemProps) {
             <span>Color</span>
             <select
               value={line.color}
-              onChange={(event) => handleVariantChange(line.size, event.target.value)}
+              disabled={!canChangeVariant}
+              onChange={(event) =>
+                handleVariantChange(line.size, event.target.value)
+              }
             >
-              {product.availableColors.map((color) => (
+              {colors.map((color) => (
                 <option key={color} value={color}>
                   {color}
                 </option>
@@ -87,8 +174,12 @@ function CartItem({ line, product }: CartItemProps) {
             <button
               type="button"
               aria-label="Decrease quantity"
-              disabled={line.quantity <= 1}
-              onClick={() => updateQuantity(line.id, line.quantity - 1)}
+              disabled={
+                !validQuantity ||
+                line.reconciliationStatus === "ambiguous" ||
+                line.quantity <= 1
+              }
+              onClick={() => handleQuantityChange(line.quantity - 1)}
             >
               <Minus size={14} />
             </button>
@@ -96,8 +187,8 @@ function CartItem({ line, product }: CartItemProps) {
             <button
               type="button"
               aria-label="Increase quantity"
-              disabled={line.quantity >= product.stock}
-              onClick={() => updateQuantity(line.id, line.quantity + 1)}
+              disabled={increaseDisabled}
+              onClick={() => handleQuantityChange(line.quantity + 1)}
             >
               <Plus size={14} />
             </button>
@@ -108,9 +199,66 @@ function CartItem({ line, product }: CartItemProps) {
               style={{ backgroundColor: colorHex[line.color] ?? "#ccc" }}
               aria-hidden="true"
             />
-            <strong>{formatPrice(product.price * line.quantity)}</strong>
+            <strong>{formatPrice(lineTotal)}</strong>
           </div>
         </div>
+
+        {product.source === "static" && (
+          <p className="cart-item-unit" role="note">
+            Unverified estimate from saved catalog information — excluded from
+            the verified subtotal and not a payment amount.
+          </p>
+        )}
+
+        {priceChanged && (
+          <p className="cart-item-unit">
+            Price changed from {formatPrice(line.unitPriceAtAdd ?? 0)} to{" "}
+            {formatPrice(product.price)}.
+          </p>
+        )}
+        {missingHistoricalPrice && (
+          <p className="cart-item-unit">
+            Original price unavailable; the current price will require
+            confirmation at checkout.
+          </p>
+        )}
+        {line.reconciliationStatus === "ambiguous" && (
+          <div className="cart-item-unit">
+            <p role="alert">
+              This saved entry has multiple matching cart entries and is blocked
+              from checkout until you explicitly choose its exact backend
+              product variant or keep it separate.
+            </p>
+            {!resolverOpen && (
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setResolverOpen(true)}
+              >
+                Resolve saved item
+              </button>
+            )}
+            {resolverOpen && (
+              <AmbiguousLineResolver
+                line={line as CartLineExtended}
+                product={product}
+                onClose={() => setResolverOpen(false)}
+              />
+            )}
+          </div>
+        )}
+        {(line.reconciliationStatus === "legacy" ||
+          line.reconciliationStatus === "unresolved") && (
+          <p className="cart-item-unit">
+            Saved from an earlier cart and not yet backend-verified. It is
+            excluded from verified totals and blocked from checkout.
+          </p>
+        )}
+        {product.source === "static" && onRetry && (
+          <button type="button" className="text-btn" onClick={onRetry}>
+            Retry backend verification
+          </button>
+        )}
       </div>
     </article>
   );

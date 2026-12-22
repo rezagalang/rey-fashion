@@ -1,37 +1,35 @@
-import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import ProductGrid from "../components/products/ProductGrid";
-import { categories, genders, products } from "../data/products";
-import type { Category, Gender, SortOption } from "../types/product";
+import { useProducts } from "../lib/use-products";
+import type { CategoryDto } from "../types/product-api";
 
-const sortOptions: { value: SortOption; label: string }[] = [
-  { value: "featured", label: "Featured" },
-  { value: "newest", label: "Newest" },
-  { value: "price-asc", label: "Price: low to high" },
-  { value: "price-desc", label: "Price: high to low" },
+const sortOptions = [
+  { value: "featured:desc", label: "Featured" },
+  { value: "newest:desc", label: "Newest" },
+  { value: "price:asc", label: "Price: low to high" },
+  { value: "price:desc", label: "Price: high to low" },
 ];
 
-const isSortOption = (value: string): value is SortOption =>
-  sortOptions.some((option) => option.value === value);
-
-interface FilterPanelProps {
-  category: string;
-  gender: string;
-  inStock: boolean;
-  onCategoryChange: (value: string) => void;
-  onGenderChange: (value: string) => void;
-  onInStockChange: (value: boolean) => void;
-}
+const genderOptions = ["Men", "Women", "Unisex"];
 
 function FilterPanel({
+  categories,
   category,
   gender,
   inStock,
   onCategoryChange,
   onGenderChange,
   onInStockChange,
-}: FilterPanelProps) {
+}: {
+  categories: CategoryDto[];
+  category: string;
+  gender: string;
+  inStock: string;
+  onCategoryChange: (value: string) => void;
+  onGenderChange: (value: string) => void;
+  onInStockChange: (value: string) => void;
+}) {
   return (
     <div className="filter-panel">
       <div className="filter-group">
@@ -45,15 +43,19 @@ function FilterPanel({
           >
             All categories
           </button>
-          {categories.map((item: Category) => (
+          {categories.map((item) => (
             <button
-              key={item}
+              key={item.id}
               type="button"
-              className={category === item ? "filter-chip active" : "filter-chip"}
-              aria-pressed={category === item}
-              onClick={() => onCategoryChange(item)}
+              className={
+                category.toLowerCase() === item.slug
+                  ? "filter-chip active"
+                  : "filter-chip"
+              }
+              aria-pressed={category.toLowerCase() === item.slug}
+              onClick={() => onCategoryChange(item.slug)}
             >
-              {item}
+              {item.name}
             </button>
           ))}
         </div>
@@ -70,15 +72,15 @@ function FilterPanel({
           >
             All
           </button>
-          {genders.map((item: Gender) => (
+          {genderOptions.map((option) => (
             <button
-              key={item}
+              key={option}
               type="button"
-              className={gender === item ? "filter-chip active" : "filter-chip"}
-              aria-pressed={gender === item}
-              onClick={() => onGenderChange(item)}
+              className={gender === option ? "filter-chip active" : "filter-chip"}
+              aria-pressed={gender === option}
+              onClick={() => onGenderChange(option)}
             >
-              {item}
+              {option}
             </button>
           ))}
         </div>
@@ -89,8 +91,8 @@ function FilterPanel({
         <label className="filter-check">
           <input
             type="checkbox"
-            checked={inStock}
-            onChange={(event) => onInStockChange(event.target.checked)}
+            checked={inStock !== ""}
+            onChange={(event) => onInStockChange(event.target.checked ? "true" : "")}
           />
           <span>In stock only</span>
         </label>
@@ -100,58 +102,79 @@ function FilterPanel({
 }
 
 function ShopPage() {
-  const [params, setParams] = useSearchParams();
+  const {
+    categories,
+    categoriesLoading,
+    categoriesError,
+    products,
+    pagination,
+    productsLoading,
+    productsError,
+    refetchProducts,
+    search,
+    setSearch,
+    category,
+    setCategory,
+    gender,
+    setGender,
+    sort,
+    setSort,
+    inStock,
+    setInStock,
+    page,
+    setPage,
+    clearAllFilters,
+  } = useProducts();
+
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchInput, setSearchInput] = useState(search);
 
-  const search = params.get("search") ?? "";
-  const categoryValue = params.get("category") ?? "";
-  const category = (categories as string[]).includes(categoryValue) ? categoryValue : "";
-  const genderValue = params.get("gender") ?? "";
-  const gender = (genders as string[]).includes(genderValue) ? genderValue : "";
-  const sortValue = params.get("sort") ?? "";
-  const sort: SortOption = isSortOption(sortValue) ? sortValue : "featured";
-  const inStock = params.get("stock") === "in";
+  // Keep the input in sync when the URL search parameter changes externally.
+  useEffect(() => {
+    setSearchInput(search);
+  }, [search]);
 
-  const updateParam = (key: string, value: string) => {
-    const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    setParams(next, { replace: true });
-  };
+  // Debounce search input updates into the URL.
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      if (searchInput.trim() !== search) {
+        setSearch(searchInput);
+      }
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [searchInput, search, setSearch]);
 
   const clearAll = () => {
-    setParams(new URLSearchParams(), { replace: true });
+    setSearchInput("");
+    clearAllFilters();
     setFiltersOpen(false);
   };
 
-  const hasActiveFilters = Boolean(search || category || gender || inStock);
+  const hasActiveFilters =
+    Boolean(search) ||
+    Boolean(category) ||
+    Boolean(gender) ||
+    Boolean(inStock) ||
+    sort !== "featured:desc";
+  const activeFilterCount =
+    (search ? 1 : 0) +
+    (category ? 1 : 0) +
+    (gender ? 1 : 0) +
+    (inStock ? 1 : 0) +
+    (sort !== "featured:desc" ? 1 : 0);
+  const totalCount = pagination.total || products.length;
 
-  const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const list = products.filter((product) => {
-      if (term && !product.name.toLowerCase().includes(term)) return false;
-      if (category && product.category !== category) return false;
-      if (gender && product.gender !== gender) return false;
-      if (inStock && product.stock <= 0) return false;
-      return true;
-    });
-
-    const sorted = [...list];
-    if (sort === "price-asc") {
-      sorted.sort((a, b) => a.price - b.price);
-    } else if (sort === "price-desc") {
-      sorted.sort((a, b) => b.price - a.price);
-    } else if (sort === "newest") {
-      sorted.sort((a, b) => Number(b.isNew) - Number(a.isNew));
-    } else {
-      sorted.sort((a, b) => Number(b.featured) - Number(a.featured));
-    }
-    return sorted;
-  }, [search, category, gender, inStock, sort]);
-
-  const activeFilterCount = [search, category, gender, inStock ? "stock" : ""].filter(
-    Boolean,
-  ).length;
+  const filterPanel = (
+    <FilterPanel
+      categories={categories}
+      category={category}
+      gender={gender}
+      inStock={inStock}
+      onCategoryChange={setCategory}
+      onGenderChange={setGender}
+      onInStockChange={setInStock}
+    />
+  );
 
   return (
     <section className="page shop-page">
@@ -169,16 +192,19 @@ function ShopPage() {
           <Search size={17} aria-hidden="true" />
           <input
             type="search"
-            value={search}
-            onChange={(event) => updateParam("search", event.target.value)}
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
             placeholder="Search products by name"
             aria-label="Search products by name"
           />
-          {search && (
+          {searchInput && (
             <button
               type="button"
               aria-label="Clear search"
-              onClick={() => updateParam("search", "")}
+              onClick={() => {
+                setSearchInput("");
+                setSearch("");
+              }}
             >
               <X size={15} />
             </button>
@@ -199,7 +225,7 @@ function ShopPage() {
             <span>Sort by</span>
             <select
               value={sort}
-              onChange={(event) => updateParam("sort", event.target.value)}
+              onChange={(event) => setSort(event.target.value)}
             >
               {sortOptions.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -213,20 +239,20 @@ function ShopPage() {
 
       <div className="shop-layout">
         <aside className="shop-sidebar" aria-label="Product filters">
-          <FilterPanel
-            category={category}
-            gender={gender}
-            inStock={inStock}
-            onCategoryChange={(value) => updateParam("category", value)}
-            onGenderChange={(value) => updateParam("gender", value)}
-            onInStockChange={(value) => updateParam("stock", value ? "in" : "")}
-          />
+          {categoriesLoading ? (
+            <div className="filter-loading">Loading categories...</div>
+          ) : categoriesError ? (
+            <div className="filter-error">{categoriesError}</div>
+          ) : (
+            filterPanel
+          )}
         </aside>
 
         <div className="shop-results">
           <div className="results-bar">
             <span>
-              {filtered.length} {filtered.length === 1 ? "product" : "products"}
+              {products.length} {products.length === 1 ? "product" : "products"}
+              {totalCount > products.length ? ` of ${totalCount}` : ""}
             </span>
             {hasActiveFilters && (
               <button type="button" className="text-btn" onClick={clearAll}>
@@ -235,8 +261,51 @@ function ShopPage() {
             )}
           </div>
 
-          {filtered.length > 0 ? (
-            <ProductGrid products={filtered} />
+          {productsLoading ? (
+            <div className="skeleton-grid">
+              {Array.from({ length: Math.min(Math.max(products.length, 3), 6) }).map((_, i) => (
+                <div key={i} className="skeleton-product-card" />
+              ))}
+            </div>
+          ) : productsError ? (
+            <div className="empty-state">
+              <h3>Could not load products</h3>
+              <p>{productsError}</p>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={refetchProducts}
+              >
+                TRY AGAIN
+              </button>
+            </div>
+          ) : products.length > 0 ? (
+            <>
+              <ProductGrid products={products} />
+              {pagination.totalPages > 1 && (
+                <div className="pagination" aria-label="Pagination">
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    disabled={page <= 1}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    PREVIOUS
+                  </button>
+                  <span>
+                    Page {page} of {pagination.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    disabled={page >= pagination.totalPages}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    NEXT
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <div className="empty-state">
               <Search size={28} aria-hidden="true" />
@@ -270,18 +339,17 @@ function ShopPage() {
                 <X size={19} />
               </button>
             </div>
-            <FilterPanel
-              category={category}
-              gender={gender}
-              inStock={inStock}
-              onCategoryChange={(value) => updateParam("category", value)}
-              onGenderChange={(value) => updateParam("gender", value)}
-              onInStockChange={(value) => updateParam("stock", value ? "in" : "")}
-            />
+            {categoriesLoading ? (
+              <div className="filter-loading">Loading categories...</div>
+            ) : categoriesError ? (
+              <div className="filter-error">{categoriesError}</div>
+            ) : (
+              filterPanel
+            )}
             <div className="filter-drawer-foot">
               {hasActiveFilters && (
                 <button type="button" className="text-btn" onClick={clearAll}>
-                  Clear all
+                  Clear all filters
                 </button>
               )}
               <button
@@ -289,7 +357,7 @@ function ShopPage() {
                 className="primary-btn"
                 onClick={() => setFiltersOpen(false)}
               >
-                View {filtered.length} {filtered.length === 1 ? "product" : "products"}
+                View {products.length} {products.length === 1 ? "product" : "products"}
               </button>
             </div>
           </aside>

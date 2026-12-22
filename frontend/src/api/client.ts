@@ -38,7 +38,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       credentials: "same-origin",
       headers,
     });
-  } catch {
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
     throw new ApiError(0, "NETWORK_ERROR", "Network request failed");
   }
 

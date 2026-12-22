@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import ProductGrid from "../components/products/ProductGrid";
 import { featuredProducts } from "../data/products";
+import type { ProductListItemDto } from "../types/product-api";
 
 const image = (id: string, width = 800) =>
   `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
@@ -32,7 +33,32 @@ const categoryCards = [
 function HomePage() {
   const [email, setEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
-  const featured = featuredProducts.slice(0, 4);
+  const featured: ProductListItemDto[] = featuredProducts.slice(0, 4).map((product) => ({
+    id: product.id,
+    slug: product.slug,
+    name: product.name,
+    description: product.description,
+    price: product.price,
+    category: {
+      id: product.category.toLowerCase(),
+      name: product.category,
+      slug: product.category.toLowerCase(),
+    },
+    gender:
+      product.gender === "Men"
+        ? "MEN"
+        : product.gender === "Women"
+          ? "WOMEN"
+          : "UNISEX",
+    images: product.images.map((url, index) => ({
+      id: `${product.id}-${index}`,
+      url,
+      alt: product.name,
+      position: index,
+    })),
+    featured: product.featured,
+    isNew: product.isNew,
+  }));
 
   const handleSubscribe = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

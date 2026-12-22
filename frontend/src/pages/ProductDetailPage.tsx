@@ -2,29 +2,57 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import ProductGrid from "../components/products/ProductGrid";
-import { colorHex, getProductBySlug, products } from "../data/products";
-import type { Product } from "../types/product";
+import {
+  useProductDetail,
+  useRelatedProducts,
+  type ProductDetailDto,
+} from "../lib/use-products";
 import { formatPrice, FREE_SHIPPING_THRESHOLD } from "../utils/format";
-import { useCartStore } from "../store/cart-store";
+import { mapBackendGender } from "../types/product";
+import { colorHex } from "../data/products";
+import { useCartStore, setProductVariantSnapshot } from "../store/cart-store";
 import { useToastStore } from "../store/toast-store";
 
-function ProductDetail({ product }: { product: Product }) {
+function ProductDetail({ product }: { product: ProductDetailDto["data"]["product"] }) {
+  const variants = product.variants ?? [];
+  const availableSizes = Array.from(new Set(variants.map((v) => v.size)));
+  const availableColors = Array.from(new Set(variants.map((v) => v.color)));
+  const totalStock = variants.reduce((sum, v) => sum + v.stock, 0);
+  const imageUrls = product.images?.map((img) => img.url) ?? [];
+
   const [activeImage, setActiveImage] = useState(0);
   const [size, setSize] = useState(
-    product.availableSizes.length === 1 ? product.availableSizes[0] : "",
+    availableSizes[0] ?? variants[0]?.size ?? "",
   );
   const [color, setColor] = useState(
-    product.availableColors.length === 1 ? product.availableColors[0] : "",
+    availableColors[0] ?? variants[0]?.color ?? "",
   );
   const [quantity, setQuantity] = useState(1);
   const [error, setError] = useState("");
   const addItem = useCartStore((state) => state.addItem);
   const showToast = useToastStore((state) => state.show);
+  const { products: relatedProducts } = useRelatedProducts(
+    product.category?.slug,
+    product.slug,
+  );
 
-  const soldOut = product.stock <= 0;
-  const imageCount = product.images.length;
+  const soldOut = totalStock <= 0;
+  const imageCount = imageUrls.length;
+
+  // Build variant map: keyed by size+color for quick lookup
+  const variantMap = variants.reduce<Record<string, ProductDetailDto["data"]["product"]["variants"][0]>>(
+    (acc, v) => {
+      acc[v.size + "|" + v.color] = v;
+      return acc;
+    },
+    {},
+  );
+
+  const selectedVariant = variantMap[size + "|" + color];
+  const maxQuantity = selectedVariant?.stock ?? 0;
 
   const showImage = (index: number) => {
+    if (imageCount === 0) return;
     setActiveImage((index + imageCount) % imageCount);
   };
 
@@ -38,24 +66,56 @@ function ProductDetail({ product }: { product: Product }) {
       setError("Please select a color before adding to bag.");
       return;
     }
-    const added = addItem(product.id, size, color, quantity);
+    // Check variant stock
+    if (!selectedVariant) {
+      setError("This size/color combination is unavailable.");
+      return;
+    }
+    if (selectedVariant.stock <= 0) {
+      setError("This variant is currently out of stock.");
+      return;
+    }
+    if (quantity > selectedVariant.stock) {
+      setError(`Only ${selectedVariant.stock} available in this combination.`);
+      return;
+    }
+    // Populate the backend product snapshot cache BEFORE calling addItem.
+    // One fetchedAt per product snapshot; price and variants live together.
+    setProductVariantSnapshot(product.slug, {
+      productId: product.id,
+      name: product.name,
+      price: product.price,
+      variants: variants.map((v) => ({
+        variantId: v.id,
+        size: v.size,
+        color: v.color,
+        stock: v.stock,
+      })),
+    });
+    // Pass the variantId so the cart can store it for backend-aware tracking
+    const added = addItem(
+      product.id,
+      size,
+      color,
+      quantity,
+      selectedVariant.id,
+      product.slug,
+    );
     if (!added) {
-      setError("This item is unavailable or you already have the maximum quantity.");
+      setError(
+        "This item is unavailable or you already have the maximum quantity.",
+      );
       return;
     }
     setError("");
     showToast(`${quantity} × ${product.name} added to bag`);
   };
 
-  const related = products
-    .filter((item) => item.category === product.category && item.id !== product.id)
-    .slice(0, 4);
-
   const stockLabel = soldOut
     ? "Sold out — currently unavailable"
-    : product.stock <= 5
-      ? `Low stock — only ${product.stock} left`
-      : `In stock — ${product.stock} available`;
+    : totalStock <= 5
+      ? `Low stock — only ${totalStock} left`
+      : `In stock — ${totalStock} available`;
 
   return (
     <>
@@ -71,7 +131,7 @@ function ProductDetail({ product }: { product: Product }) {
         <div className="detail-layout">
           <div className="gallery">
             <div className="gallery-main">
-              <img src={product.images[activeImage]} alt={product.name} />
+              <img src={imageUrls[activeImage]} alt={product.name} />
               {imageCount > 1 && (
                 <>
                   <button
@@ -95,11 +155,15 @@ function ProductDetail({ product }: { product: Product }) {
             </div>
             {imageCount > 1 && (
               <div className="gallery-thumbs">
-                {product.images.map((src, index) => (
+                {imageUrls.map((src, index) => (
                   <button
                     key={src}
                     type="button"
-                    className={index === activeImage ? "gallery-thumb active" : "gallery-thumb"}
+                    className={
+                      index === activeImage
+                        ? "gallery-thumb active"
+                        : "gallery-thumb"
+                    }
                     aria-label={`View image ${index + 1}`}
                     aria-pressed={index === activeImage}
                     onClick={() => setActiveImage(index)}
@@ -113,7 +177,7 @@ function ProductDetail({ product }: { product: Product }) {
 
           <div className="detail-info">
             <span className="eyebrow">
-              {product.gender} / {product.category}
+              {mapBackendGender(product.gender)} / {product.category.name}
             </span>
             <h1>{product.name}</h1>
             <p className="detail-price">{formatPrice(product.price)}</p>
@@ -125,11 +189,13 @@ function ProductDetail({ product }: { product: Product }) {
                 <em>{size || "Select a size"}</em>
               </div>
               <div className="option-list">
-                {product.availableSizes.map((option) => (
+                {availableSizes.map((option) => (
                   <button
                     key={option}
                     type="button"
-                    className={size === option ? "option-chip active" : "option-chip"}
+                    className={
+                      size === option ? "option-chip active" : "option-chip"
+                    }
                     aria-pressed={size === option}
                     onClick={() => {
                       setSize(option);
@@ -148,11 +214,15 @@ function ProductDetail({ product }: { product: Product }) {
                 <em>{color || "Select a color"}</em>
               </div>
               <div className="option-list">
-                {product.availableColors.map((option) => (
+                {availableColors.map((option) => (
                   <button
                     key={option}
                     type="button"
-                    className={color === option ? "option-chip color active" : "option-chip color"}
+                    className={
+                      color === option
+                        ? "option-chip color active"
+                        : "option-chip color"
+                    }
                     aria-pressed={color === option}
                     onClick={() => {
                       setColor(option);
@@ -161,7 +231,7 @@ function ProductDetail({ product }: { product: Product }) {
                   >
                     <span
                       className="color-dot"
-                      style={{ backgroundColor: colorHex[option] ?? "#ccc" }}
+                      style={{ backgroundColor: colorHex[option] ?? option }}
                     />
                     {option}
                   </button>
@@ -169,7 +239,9 @@ function ProductDetail({ product }: { product: Product }) {
               </div>
             </div>
 
-            <p className={soldOut ? "stock-note sold-out" : "stock-note"}>{stockLabel}</p>
+            <p className={soldOut ? "stock-note sold-out" : "stock-note"}>
+              {stockLabel}
+            </p>
 
             <div className="detail-actions">
               <div className="qty-control" aria-label="Quantity">
@@ -185,8 +257,12 @@ function ProductDetail({ product }: { product: Product }) {
                 <button
                   type="button"
                   aria-label="Increase quantity"
-                  disabled={quantity >= product.stock || soldOut}
-                  onClick={() => setQuantity((value) => Math.min(product.stock, value + 1))}
+                  disabled={quantity >= (maxQuantity || 1) || soldOut}
+                  onClick={() =>
+                    setQuantity((value) =>
+                      Math.min(Math.max(maxQuantity, 1), value + 1),
+                    )
+                  }
                 >
                   <Plus size={14} />
                 </button>
@@ -216,7 +292,7 @@ function ProductDetail({ product }: { product: Product }) {
         </div>
       </section>
 
-      {related.length > 0 && (
+      {relatedProducts.length > 0 && (
         <section className="section related-section">
           <div className="section-heading">
             <div>
@@ -225,7 +301,7 @@ function ProductDetail({ product }: { product: Product }) {
             </div>
             <Link to="/shop">VIEW ALL ↗</Link>
           </div>
-          <ProductGrid products={related} />
+          <ProductGrid products={relatedProducts} />
         </section>
       )}
     </>
@@ -234,9 +310,10 @@ function ProductDetail({ product }: { product: Product }) {
 
 function ProductDetailPage() {
   const { slug } = useParams<{ slug: string }>();
-  const product = slug ? getProductBySlug(slug) : undefined;
+  const { product, detailLoading, detailError, notFound, refetchDetail } =
+    useProductDetail(slug ?? "");
 
-  if (!product) {
+  if (notFound) {
     return (
       <section className="page not-found">
         <span>404</span>
@@ -245,6 +322,38 @@ function ProductDetailPage() {
         <Link to="/shop" className="primary-btn">
           BACK TO SHOP
         </Link>
+      </section>
+    );
+  }
+
+  if (detailLoading) {
+    return (
+      <section className="page detail-page">
+        <span>Loading product...</span>
+      </section>
+    );
+  }
+
+  if (detailError) {
+    return (
+      <section className="page detail-page">
+        <span>Error loading product</span>
+        <p>{detailError}</p>
+        <button
+          type="button"
+          className="primary-btn"
+          onClick={refetchDetail}
+        >
+          TRY AGAIN
+        </button>
+      </section>
+    );
+  }
+
+  if (!product) {
+    return (
+      <section className="page detail-page">
+        <span>Loading product...</span>
       </section>
     );
   }

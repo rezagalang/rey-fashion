@@ -1,8 +1,8 @@
-import type { Product } from "../../types/product";
+import type { ProductListItemDto } from "../../types/product-api";
 import ProductCard from "./ProductCard";
 
 interface ProductGridProps {
-  products: Product[];
+  products: ProductListItemDto[];
 }
 
 function ProductGrid({ products }: ProductGridProps) {
